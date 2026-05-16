@@ -28,15 +28,14 @@ const SINGLE_CHOICE_SECTIONS = new Set([
   "pasta",
 ]);
 
-const MEAL_SECTIONS = new Set([
-  "entrees",
-  "entree",
-  "meals",
-  "meal",
-  "salads / wraps",
-  "salads",
-  "wraps",
-  "pasta",
+const NON_MEAL_SECTIONS = new Set([
+  "appetizers",
+  "appetizer",
+  "sides",
+  "side",
+  "dessert",
+  "desserts",
+  "build your own",
 ]);
 
 const BUILD_YOUR_OWN_SECTION = "build your own";
@@ -59,6 +58,10 @@ function slugFromPath() {
 
 function normalize(value) {
   return String(value || "").trim().toLowerCase();
+}
+
+function isMealSection(section) {
+  return !NON_MEAL_SECTIONS.has(normalize(section));
 }
 
 function normalizeHexColor(value) {
@@ -184,14 +187,12 @@ function groupMenuItems(items) {
 }
 
 function selectedCount(selection) {
-  let count = 0;
+  let count = Object.values(selection.bySection || {}).filter(Boolean).length;
 
-  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
-    if (itemId) count += 1;
-  });
-
-  if (selection.buildYourOwn?.base) count += 1;
-  count += Object.keys(selection.buildYourOwn?.toppings || {}).length;
+  if (selection.buildYourOwn?.base) {
+    count += 1;
+    count += Object.keys(selection.buildYourOwn?.toppings || {}).length;
+  }
 
   return count;
 }
@@ -200,17 +201,22 @@ function selectionLabels(selection, menuItemsById) {
   const labels = [];
 
   Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
+    if (!itemId) return;
+
     const item = menuItemsById[itemId];
-    if (item) labels.push(`${section}: ${itemTitle(item)}`);
+    if (!item) return;
+
+    const labelSection = section === "__meal__" ? itemSection(item) : section;
+    labels.push(`${labelSection}: ${itemTitle(item)}`);
   });
 
   if (selection.buildYourOwn?.base) {
     labels.push(`Build Your Own: ${selection.buildYourOwn.base}`);
-  }
 
-  const toppings = Object.keys(selection.buildYourOwn?.toppings || {});
-  if (toppings.length) {
-    labels.push(`Toppings: ${toppings.join(", ")}`);
+    const toppings = Object.keys(selection.buildYourOwn?.toppings || {});
+    if (toppings.length) {
+      labels.push(`Toppings: ${toppings.join(", ")}`);
+    }
   }
 
   return labels;
@@ -220,11 +226,13 @@ function buildItemsJson(selection, menuItemsById) {
   const rows = [];
 
   Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
+    if (!itemId) return;
+
     const item = menuItemsById[itemId];
     if (!item) return;
 
     rows.push({
-      section_name: section,
+      section_name: section === "__meal__" ? itemSection(item) : section,
       item_id: item.id,
       title: itemTitle(item),
       quantity: 1,
@@ -241,17 +249,17 @@ function buildItemsJson(selection, menuItemsById) {
       type: "build_your_own_base",
       toppings: Object.keys(selection.buildYourOwn?.toppings || {}),
     });
-  }
 
-  Object.keys(selection.buildYourOwn?.toppings || {}).forEach((topping) => {
-    rows.push({
-      section_name: "Build Your Own Toppings",
-      item_id: null,
-      title: topping,
-      quantity: 1,
-      type: "build_your_own_topping",
+    Object.keys(selection.buildYourOwn?.toppings || {}).forEach((topping) => {
+      rows.push({
+        section_name: "Build Your Own Toppings",
+        item_id: null,
+        title: topping,
+        quantity: 1,
+        type: "build_your_own_topping",
+      });
     });
-  });
+  }
 
   return rows;
 }
@@ -265,6 +273,10 @@ function SectionLimitNote({ section }) {
         Choose burger or chicken sandwich, then add any toppings.
       </p>
     );
+  }
+
+  if (isMealSection(section)) {
+    return <p className="menu-rule-note">Choose one meal total.</p>;
   }
 
   if (SINGLE_CHOICE_SECTIONS.has(norm)) {
@@ -313,14 +325,22 @@ function BuildYourOwnSection({ items, selection, setSelection }) {
       ];
 
   function selectBase(label) {
-    setSelection((current) => ({
-      ...current,
-      buildYourOwn: {
-        ...(current.buildYourOwn || {}),
-        base: current.buildYourOwn?.base === label ? "" : label,
-        toppings: current.buildYourOwn?.toppings || {},
-      },
-    }));
+    setSelection((current) => {
+      const nextBase = current.buildYourOwn?.base === label ? "" : label;
+
+      return {
+        ...current,
+        bySection: {
+          ...(current.bySection || {}),
+          __meal__: "",
+        },
+        buildYourOwn: {
+          ...(current.buildYourOwn || {}),
+          base: nextBase,
+          toppings: nextBase ? current.buildYourOwn?.toppings || {} : {},
+        },
+      };
+    });
   }
 
   function toggleTopping(label) {
@@ -410,15 +430,24 @@ function MenuSection({ section, items, selection, setSelection }) {
 
   const norm = normalize(section);
   const isSingle = SINGLE_CHOICE_SECTIONS.has(norm);
+  const selectionKey = isMealSection(section) ? "__meal__" : section;
 
   function handlePick(item) {
     setSelection((current) => {
       const next = {
         ...current,
         bySection: { ...(current.bySection || {}) },
+        buildYourOwn: {
+          ...(current.buildYourOwn || {}),
+        },
       };
 
-      if (isSingle) {
+      if (isMealSection(section)) {
+        next.bySection.__meal__ =
+          next.bySection.__meal__ === item.id ? "" : item.id;
+        next.buildYourOwn.base = "";
+        next.buildYourOwn.toppings = {};
+      } else if (isSingle) {
         next.bySection[section] =
           next.bySection[section] === item.id ? "" : item.id;
       } else if (next.bySection[section] === item.id) {
@@ -444,7 +473,7 @@ function MenuSection({ section, items, selection, setSelection }) {
             key={item.id}
             item={item}
             section={section}
-            selected={selection.bySection?.[section] === item.id}
+            selected={selection.bySection?.[selectionKey] === item.id}
             onClick={() => handlePick(item)}
           />
         ))}
@@ -680,11 +709,7 @@ export default function App() {
       return;
     }
 
-    const mealSelected =
-      Object.entries(selection.bySection || {}).some(([section, itemId]) => {
-        if (!itemId) return false;
-        return MEAL_SECTIONS.has(normalize(section));
-      }) || !!selection.buildYourOwn?.base;
+    const mealSelected = Boolean(selection.bySection?.__meal__ || selection.buildYourOwn?.base);
 
     if (!mealSelected) {
       setMessage("Choose one meal before submitting.");
