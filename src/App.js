@@ -199,6 +199,86 @@ function groupMenuItems(items) {
   return grouped;
 }
 
+function selectedItemIds(value) {
+  if (Array.isArray(value)) return value.filter(Boolean);
+  if (value && typeof value === "object") {
+    return Object.entries(value)
+      .filter(([, checked]) => Boolean(checked))
+      .map(([itemId]) => itemId);
+  }
+  return value ? [value] : [];
+}
+
+function selectionEntries(selection, menuItemsById) {
+  const entries = [];
+
+  Object.entries(selection?.bySection || {}).forEach(([sectionKey, rawValue]) => {
+    selectedItemIds(rawValue).forEach((itemId) => {
+      const item = menuItemsById[itemId];
+      if (!item) return;
+
+      entries.push({
+        sectionName:
+          sectionKey === "__meal__"
+            ? itemSection(item)
+            : sectionKey,
+        itemId,
+        title: itemTitle(item),
+      });
+    });
+  });
+
+  const buildYourOwn = selection?.buildYourOwn || {};
+
+  if (buildYourOwn.base) {
+    entries.push({
+      sectionName: "Build Your Own",
+      itemId: buildYourOwn.base,
+      title: buildYourOwn.base,
+    });
+  }
+
+  Object.keys(buildYourOwn.toppings || {}).forEach((topping) => {
+    if (!buildYourOwn.toppings?.[topping]) return;
+
+    entries.push({
+      sectionName: "Build Your Own",
+      itemId: topping,
+      title: topping,
+    });
+  });
+
+  return entries;
+}
+
+function selectionLabels(selection, menuItemsById) {
+  return selectionEntries(selection, menuItemsById).map(
+    ({ sectionName, title }) => `${sectionName}: ${title}`
+  );
+}
+
+function buildItemsJson(selection, menuItemsById) {
+  return selectionEntries(selection, menuItemsById).map(
+    ({ sectionName, itemId, title }) => ({
+      section_name: sectionName,
+      item_id: itemId,
+      title,
+      quantity: 1,
+    })
+  );
+}
+
+function selectedCount(selection) {
+  const sectionCount = Object.values(selection?.bySection || {}).reduce(
+    (count, value) => count + selectedItemIds(value).length,
+    0
+  );
+  const buildYourOwn = selection?.buildYourOwn || {};
+  const toppingCount = Object.values(buildYourOwn.toppings || {}).filter(Boolean).length;
+
+  return sectionCount + (buildYourOwn.base ? 1 : 0) + toppingCount;
+}
+
 function partyMemberLabel(member) {
   const meta = [member.instrument, member.role_title].filter(Boolean).join(" • ");
   return meta ? `${member.display_name} • ${meta}` : member.display_name;
