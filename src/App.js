@@ -9,6 +9,7 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const FALLBACK_LOGO =
   "https://xopcttkrmjvwdddawdaa.supabase.co/storage/v1/object/public/Website%20Photos/blacklabelpinklogo.png";
+const DEFAULT_ACCENT = "#ff0a8a";
 
 const SINGLE_CHOICE_SECTIONS = new Set([
   "appetizers",
@@ -58,6 +59,50 @@ function slugFromPath() {
 
 function normalize(value) {
   return String(value || "").trim().toLowerCase();
+}
+
+function normalizeHexColor(value) {
+  const input = String(value || "").trim();
+  if (!input) return DEFAULT_ACCENT;
+
+  const prefixed = input.startsWith("#") ? input : `#${input}`;
+  if (!/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(prefixed)) return DEFAULT_ACCENT;
+
+  const hex = prefixed.slice(1);
+  if (hex.length === 3) {
+    return `#${hex
+      .split("")
+      .map((char) => `${char}${char}`)
+      .join("")
+      .toLowerCase()}`;
+  }
+
+  return prefixed.toLowerCase();
+}
+
+function hexToRgb(hex) {
+  const normalized = normalizeHexColor(hex).slice(1);
+
+  return {
+    r: Number.parseInt(normalized.slice(0, 2), 16),
+    g: Number.parseInt(normalized.slice(2, 4), 16),
+    b: Number.parseInt(normalized.slice(4, 6), 16),
+  };
+}
+
+function rgbaFromHex(hex, alpha) {
+  const { r, g, b } = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function darkenHex(hex, amount = 0.24) {
+  const { r, g, b } = hexToRgb(hex);
+  const ratio = Math.min(Math.max(amount, 0), 0.9);
+  const shade = (channel) => Math.max(0, Math.round(channel * (1 - ratio)));
+
+  return `#${[shade(r), shade(g), shade(b)]
+    .map((channel) => channel.toString(16).padStart(2, "0"))
+    .join("")}`;
 }
 
 function titleCaseExperience(value) {
@@ -408,10 +453,10 @@ function MenuSection({ section, items, selection, setSelection }) {
   );
 }
 
-function LandingPage({ events, loading }) {
+function LandingPage({ events, loading, themeStyle }) {
   if (loading) {
     return (
-      <main className="app-shell">
+      <main className="app-shell" style={themeStyle}>
         <section className="landing-hero">
           <p className="eyebrow">Black Label VIP</p>
           <h1>Loading upcoming menus...</h1>
@@ -421,7 +466,7 @@ function LandingPage({ events, loading }) {
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" style={themeStyle}>
       <section className="landing-hero">
         <p className="eyebrow">Black Label VIP</p>
         <h1>Upcoming Menus</h1>
@@ -487,6 +532,22 @@ export default function App() {
   const backgroundUrl = useMemo(
     () => getArtistBackground(artist, event),
     [artist, event]
+  );
+  const accentColor = useMemo(
+    () => normalizeHexColor(event?.accent_color),
+    [event?.accent_color]
+  );
+  const accentDark = useMemo(() => darkenHex(accentColor, 0.24), [accentColor]);
+  const themeStyle = useMemo(
+    () => ({
+      "--hot": accentColor,
+      "--red": accentDark,
+      "--line-hot": rgbaFromHex(accentColor, 0.58),
+      "--accent-soft": rgbaFromHex(accentColor, 0.15),
+      "--accent-soft-subtle": rgbaFromHex(accentColor, 0.08),
+      "--accent-shadow": rgbaFromHex(accentDark, 0.85),
+    }),
+    [accentColor, accentDark]
   );
 
   useEffect(() => {
@@ -672,12 +733,12 @@ export default function App() {
   }
 
   if (!slug) {
-    return <LandingPage events={events} loading={loading} />;
+    return <LandingPage events={events} loading={loading} themeStyle={themeStyle} />;
   }
 
   if (loading) {
     return (
-      <main className="app-shell">
+      <main className="app-shell" style={themeStyle}>
         <section className="landing-hero">
           <p className="eyebrow">Black Label VIP</p>
           <h1>Loading Menu...</h1>
@@ -688,7 +749,7 @@ export default function App() {
 
   if (message && !event) {
     return (
-      <main className="app-shell">
+      <main className="app-shell" style={themeStyle}>
         <section className="landing-hero">
           <p className="eyebrow">Black Label VIP</p>
           <h1>Menu unavailable</h1>
@@ -699,7 +760,7 @@ export default function App() {
   }
 
   return (
-    <main className="app-shell">
+    <main className="app-shell" style={themeStyle}>
       <section
         className="event-hero"
         style={{
