@@ -10,6 +10,9 @@
   --muted: rgba(248, 245, 239, 0.72);
   --hot: #ff008c;
   --red: #c00019;
+  --accent-soft: rgba(170, 0, 20, 0.15);
+  --accent-soft-subtle: rgba(255, 0, 128, 0.08);
+  --accent-shadow: rgba(180, 0, 22, 0.85);
 }
 
 * {
@@ -23,7 +26,7 @@ html {
 
 body {
   margin: 0;
-  background: radial-gradient(circle at top left, rgba(170, 0, 20, 0.15), transparent 35%),
+  background: radial-gradient(circle at top left, var(--accent-soft), transparent 35%),
     linear-gradient(180deg, #050505 0%, #000 100%);
   color: var(--text);
   font-family: Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -153,7 +156,7 @@ h2,
   margin: 0;
   font-size: clamp(66px, 10vw, 148px);
   line-height: 0.89;
-  text-shadow: 5px 6px 0 rgba(180, 0, 22, 0.85);
+  text-shadow: 5px 6px 0 var(--accent-shadow);
 }
 
 .event-meta {
@@ -264,7 +267,7 @@ h2,
 .menu-item-row:hover,
 .menu-item-row.selected {
   border-color: var(--line-hot);
-  background: rgba(255, 0, 128, 0.08);
+  background: var(--accent-soft-subtle);
 }
 
 .menu-item-row.selected {
