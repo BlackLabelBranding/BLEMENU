@@ -41,6 +41,30 @@ create table if not exists hospitality_event_menu_items (
 create unique index if not exists hospitality_event_menu_items_unique
 on hospitality_event_menu_items(event_id, menu_item_id);
 
+-- Hospitality guest directory for public artist-party ordering.
+create table if not exists artist_party_members (
+  id uuid primary key default gen_random_uuid(),
+  artist_id uuid not null,
+  display_name text not null,
+  role_title text,
+  instrument text,
+  phone text,
+  email text,
+  default_pickup_location text,
+  is_active boolean default true,
+  created_at timestamptz default now(),
+  updated_at timestamptz default now()
+);
+
+create table if not exists hospitality_member_orders (
+  id uuid primary key default gen_random_uuid(),
+  event_id uuid not null,
+  party_member_id uuid not null,
+  order_request_id uuid,
+  created_at timestamptz default now(),
+  unique(event_id, party_member_id)
+);
+
 -- Set your new public base URL on existing hospitality events:
 update hospitality_events
 set public_base_url = 'https://menu.blacklabelvip.app'
@@ -48,7 +72,24 @@ where public_base_url is null
    or public_base_url = ''
    or public_base_url like '%vercel.app%';
 
--- Optional public read policies for active public menu pages.
+-- Seed Klincher.
+insert into artist_party_members (
+  artist_id,
+  display_name,
+  role_title,
+  instrument,
+  default_pickup_location,
+  is_active
+)
+values
+('92041554-19ed-476f-a3ec-a73173590a50', 'Brok Spiker', 'Hospitality Guest', 'Vocals', 'Green Room', true),
+('92041554-19ed-476f-a3ec-a73173590a50', 'Alex Baumgarten', 'Hospitality Guest', null, 'Green Room', true),
+('92041554-19ed-476f-a3ec-a73173590a50', 'Aaron Dotson', 'Hospitality Guest', 'Guitar', 'Green Room', true),
+('92041554-19ed-476f-a3ec-a73173590a50', 'Brandon Parke', 'Hospitality Guest', 'Guitar', 'Green Room', true),
+('92041554-19ed-476f-a3ec-a73173590a50', 'Jackson Sarver', 'Hospitality Guest', 'Drums', 'Green Room', true)
+on conflict do nothing;
+
+-- Optional public read/write policies for active public menu pages.
 -- Uncomment if RLS blocks the public app.
 
 -- alter table hospitality_events enable row level security;
@@ -58,6 +99,8 @@ where public_base_url is null
 -- alter table venues enable row level security;
 -- alter table artists enable row level security;
 -- alter table hospitality_order_requests enable row level security;
+-- alter table artist_party_members enable row level security;
+-- alter table hospitality_member_orders enable row level security;
 
 -- create policy "Public can read active hospitality events"
 -- on hospitality_events for select
@@ -92,4 +135,30 @@ where public_base_url is null
 -- create policy "Public can submit hospitality orders"
 -- on hospitality_order_requests for insert
 -- to anon
--- with check (submission_source = 'menu.blacklabelvip.app');
+-- with check (submission_source = 'blacklabelvip-menu');
+
+-- create policy "Public can read active artist party members"
+-- on artist_party_members for select
+-- to anon
+-- using (coalesce(is_active, true) = true);
+
+-- create policy "Public can read submitted member locks"
+-- on hospitality_member_orders for select
+-- to anon
+-- using (true);
+
+-- create policy "Public can create member order locks"
+-- on hospitality_member_orders for insert
+-- to anon
+-- with check (true);
+
+-- create policy "Public can update their member order lock with the order request id"
+-- on hospitality_member_orders for update
+-- to anon
+-- using (true)
+-- with check (true);
+
+-- create policy "Public can remove a failed member order lock"
+-- on hospitality_member_orders for delete
+-- to anon
+-- using (true);
