@@ -825,7 +825,7 @@ export default function App() {
       venue_label: venue?.name || null,
       public_link_token: event.public_token || event.slug,
       customer_name: selectedMember.display_name,
-      customer_phone: selectedMember.phone?.trim() || null,
+      customer_phone: selectedMember.phone?.trim() || "No phone provided",
       seat_or_pickup_location: selectedPickupLocation || null,
       notes: notes.trim() || null,
       items_json: itemsJson,
