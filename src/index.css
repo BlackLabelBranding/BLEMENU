@@ -401,3 +401,105 @@ input {
     font-size: 1.08rem;
   }
 }
+
+
+.center-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+
+.status-card {
+  width: min(680px, 100%);
+  padding: 42px;
+  border: 1px solid var(--line);
+  background: rgba(13, 13, 13, 0.86);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.38);
+  text-align: center;
+}
+
+.status-card h1 {
+  margin: 0;
+  font-family: var(--display-font);
+  text-transform: uppercase;
+  font-size: clamp(3rem, 8vw, 5.8rem);
+  line-height: 0.9;
+}
+
+.status-card p {
+  color: var(--muted);
+}
+
+.status-logo {
+  max-width: 240px;
+  max-height: 120px;
+  object-fit: contain;
+  margin: 0 auto 24px;
+}
+
+.option-description {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0 48px;
+  color: var(--muted);
+  font-family: var(--body-font);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.customer-fields {
+  display: grid;
+  gap: 14px;
+  margin: 22px 0;
+}
+
+.customer-fields label {
+  display: grid;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.customer-fields input,
+.customer-fields textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.34);
+  color: var(--text);
+  padding: 12px 13px;
+  outline: none;
+  font-family: var(--body-font);
+  font-size: 0.96rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.customer-fields textarea {
+  min-height: 86px;
+  resize: vertical;
+}
+
+.customer-fields input:focus,
+.customer-fields textarea:focus {
+  border-color: var(--accent);
+}
+
+.empty-menu {
+  width: min(920px, calc(100% - 28px));
+  margin: 0 auto;
+  padding: 42px;
+  border: 1px solid var(--line);
+  background: rgba(13, 13, 13, 0.74);
+}
+
+.empty-menu h2 {
+  margin: 0;
+  font-family: var(--display-font);
+  text-transform: uppercase;
+  font-size: clamp(2.5rem, 6vw, 4.5rem);
+}
