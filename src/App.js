@@ -848,11 +848,9 @@ export default function App() {
       pdf_status: "pending",
     };
 
-    const { data: orderRow, error: orderError } = await supabase
+    const { error: orderError } = await supabase
       .from(ORDER_TABLE)
-      .insert(payload)
-      .select("id")
-      .single();
+      .insert(payload);
 
     if (orderError) {
       await supabase.from(PARTY_MEMBER_ORDERS_TABLE).delete().eq("id", lockRow.id);
@@ -860,11 +858,6 @@ export default function App() {
       setMessage(orderError.message || "Order failed.");
       return;
     }
-
-    await supabase
-      .from(PARTY_MEMBER_ORDERS_TABLE)
-      .update({ order_request_id: orderRow?.id || null })
-      .eq("id", lockRow.id);
 
     setSubmitting(false);
     setSubmittedMemberIds((current) =>
