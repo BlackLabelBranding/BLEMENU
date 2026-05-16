@@ -10,6 +10,9 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const FALLBACK_LOGO =
   "https://xopcttkrmjvwdddawdaa.supabase.co/storage/v1/object/public/Website%20Photos/blacklabelpinklogo.png";
 const DEFAULT_ACCENT = "#ff0a8a";
+const ORDER_TABLE = "hospitality_order_requests";
+const PARTY_MEMBERS_TABLE = "artist_party_members";
+const PARTY_MEMBER_ORDERS_TABLE = "hospitality_member_orders";
 
 const SINGLE_CHOICE_SECTIONS = new Set([
   "appetizers",
@@ -111,7 +114,7 @@ function darkenHex(hex, amount = 0.24) {
 function titleCaseExperience(value) {
   return String(value || "hospitality")
     .replaceAll("_", " ")
-    .replace(/\b\w/g, (m) => m.toUpperCase());
+    .replace(/\b\w/g, (match) => match.toUpperCase());
 }
 
 function itemTitle(item) {
@@ -171,6 +174,16 @@ function getArtistBackground(artist, event) {
   );
 }
 
+function getPickupLocation(member, event, venue) {
+  return (
+    member?.default_pickup_location ||
+    event?.default_pickup_location ||
+    event?.pickup_location ||
+    venue?.name ||
+    ""
+  );
+}
+
 function groupMenuItems(items) {
   const grouped = {};
 
@@ -186,82 +199,83 @@ function groupMenuItems(items) {
   return grouped;
 }
 
-function selectedCount(selection) {
-  let count = Object.values(selection.bySection || {}).filter(Boolean).length;
-
-  if (selection.buildYourOwn?.base) {
-    count += 1;
-    count += Object.keys(selection.buildYourOwn?.toppings || {}).length;
-  }
-
-  return count;
+function partyMemberLabel(member) {
+  const meta = [member.instrument, member.role_title].filter(Boolean).join(" • ");
+  return meta ? `${member.display_name} • ${meta}` : member.display_name;
 }
 
-function selectionLabels(selection, menuItemsById) {
-  const labels = [];
-
-  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
-    if (!itemId) return;
-
-    const item = menuItemsById[itemId];
-    if (!item) return;
-
-    const labelSection = section === "__meal__" ? itemSection(item) : section;
-    labels.push(`${labelSection}: ${itemTitle(item)}`);
-  });
-
-  if (selection.buildYourOwn?.base) {
-    labels.push(`Build Your Own: ${selection.buildYourOwn.base}`);
-
-    const toppings = Object.keys(selection.buildYourOwn?.toppings || {});
-    if (toppings.length) {
-      labels.push(`Toppings: ${toppings.join(", ")}`);
-    }
-  }
-
-  return labels;
+function isDuplicateSubmissionError(error) {
+  const message = String(error?.message || "");
+  return error?.code === "23505" || message.toLowerCase().includes("duplicate");
 }
 
-function buildItemsJson(selection, menuItemsById) {
-  const rows = [];
+async function fetchEvent(slug) {
+  const selectQuery = `
+    *,
+    hospitality_menu_sources(*),
+    hospitality_event_menu_items(
+      id,
+      is_available,
+      hospitality_menu_items(*)
+    )
+  `;
 
-  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
-    if (!itemId) return;
+  let { data, error } = await supabase
+    .from("hospitality_events")
+    .select(selectQuery)
+    .eq("slug", slug)
+    .eq("is_active", true)
+    .maybeSingle();
 
-    const item = menuItemsById[itemId];
-    if (!item) return;
+  if (!data && !error) {
+    const response = await supabase
+      .from("hospitality_events")
+      .select(selectQuery)
+      .eq("public_token", slug)
+      .eq("is_active", true)
+      .maybeSingle();
 
-    rows.push({
-      section_name: section === "__meal__" ? itemSection(item) : section,
-      item_id: item.id,
-      title: itemTitle(item),
-      quantity: 1,
-      type: "single_choice",
-    });
-  });
-
-  if (selection.buildYourOwn?.base) {
-    rows.push({
-      section_name: "Build Your Own",
-      item_id: null,
-      title: selection.buildYourOwn.base,
-      quantity: 1,
-      type: "build_your_own_base",
-      toppings: Object.keys(selection.buildYourOwn?.toppings || {}),
-    });
-
-    Object.keys(selection.buildYourOwn?.toppings || {}).forEach((topping) => {
-      rows.push({
-        section_name: "Build Your Own Toppings",
-        item_id: null,
-        title: topping,
-        quantity: 1,
-        type: "build_your_own_topping",
-      });
-    });
+    data = response.data;
+    error = response.error;
   }
 
-  return rows;
+  if (error || !data) return { data, error };
+
+  const [venueResp, artistResp, membersResp, memberOrdersResp] = await Promise.all([
+    data.source_venue_id
+      ? supabase.from("venues").select("*").eq("id", data.source_venue_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    data.artist_id
+      ? supabase.from("artists").select("*").eq("id", data.artist_id).maybeSingle()
+      : Promise.resolve({ data: null, error: null }),
+    data.artist_id
+      ? supabase
+          .from(PARTY_MEMBERS_TABLE)
+          .select("id, display_name, role_title, instrument, phone, email, default_pickup_location")
+          .eq("artist_id", data.artist_id)
+          .eq("is_active", true)
+          .order("display_name", { ascending: true })
+      : Promise.resolve({ data: [], error: null }),
+    data.id
+      ? supabase.from(PARTY_MEMBER_ORDERS_TABLE).select("party_member_id").eq("event_id", data.id)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  return {
+    data: {
+      ...data,
+      venue: venueResp.data || null,
+      artist: artistResp.data || null,
+      party_members: membersResp.data || [],
+      submitted_member_ids: (memberOrdersResp.data || []).map((row) => row.party_member_id),
+    },
+    error:
+      venueResp.error ||
+      artistResp.error ||
+      membersResp.error ||
+      memberOrdersResp.error ||
+      null,
+  };
 }
 
 function SectionLimitNote({ section }) {
@@ -286,7 +300,7 @@ function SectionLimitNote({ section }) {
   return null;
 }
 
-function MenuItemButton({ item, section, selected, onClick }) {
+function MenuItemButton({ item, selected, onClick }) {
   return (
     <button
       type="button"
@@ -346,19 +360,19 @@ function BuildYourOwnSection({ items, selection, setSelection }) {
   function toggleTopping(label) {
     setSelection((current) => {
       const currentBuild = current.buildYourOwn || { base: "", toppings: {} };
-      const toppings = { ...(currentBuild.toppings || {}) };
+      const toppingsMap = { ...(currentBuild.toppings || {}) };
 
-      if (toppings[label]) {
-        delete toppings[label];
+      if (toppingsMap[label]) {
+        delete toppingsMap[label];
       } else {
-        toppings[label] = true;
+        toppingsMap[label] = true;
       }
 
       return {
         ...current,
         buildYourOwn: {
           ...currentBuild,
-          toppings,
+          toppings: toppingsMap,
         },
       };
     });
@@ -403,6 +417,7 @@ function BuildYourOwnSection({ items, selection, setSelection }) {
               type="button"
               className={`menu-item-row compact ${checked ? "selected" : ""}`}
               onClick={() => toggleTopping(label)}
+              disabled={!selection.buildYourOwn?.base}
             >
               <span className="menu-checkbox" aria-hidden="true">
                 {checked ? "✓" : ""}
@@ -472,7 +487,6 @@ function MenuSection({ section, items, selection, setSelection }) {
           <MenuItemButton
             key={item.id}
             item={item}
-            section={section}
             selected={selection.bySection?.[selectionKey] === item.id}
             onClick={() => handlePick(item)}
           />
@@ -528,18 +542,16 @@ export default function App() {
   const [venue, setVenue] = useState(null);
   const [menuItems, setMenuItems] = useState([]);
   const [events, setEvents] = useState([]);
+  const [partyMembers, setPartyMembers] = useState([]);
+  const [submittedMemberIds, setSubmittedMemberIds] = useState([]);
+  const [selectedMemberId, setSelectedMemberId] = useState("");
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
   const [selection, setSelection] = useState({
     bySection: {},
     buildYourOwn: { base: "", toppings: {} },
   });
-  const [form, setForm] = useState({
-    customerName: "",
-    customerPhone: "",
-    seatOrPickupLocation: "",
-    notes: "",
-  });
+  const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   const groupedMenu = useMemo(() => groupMenuItems(menuItems), [menuItems]);
@@ -551,6 +563,16 @@ export default function App() {
     });
     return map;
   }, [menuItems]);
+
+  const selectedMember = useMemo(
+    () => partyMembers.find((member) => member.id === selectedMemberId) || null,
+    [partyMembers, selectedMemberId]
+  );
+
+  const selectedPickupLocation = useMemo(
+    () => getPickupLocation(selectedMember, event, venue),
+    [selectedMember, event, venue]
+  );
 
   const labels = useMemo(
     () => selectionLabels(selection, menuItemsById),
@@ -612,60 +634,29 @@ export default function App() {
       setLoading(true);
       setMessage("");
 
-      const eventSelect = "*";
+      const { data, error: fetchError } = await fetchEvent(slug);
 
-      let { data: eventRow, error: eventError } = await supabase
-        .from("hospitality_events")
-        .select(eventSelect)
-        .eq("slug", slug)
-        .eq("is_active", true)
-        .maybeSingle();
-
-      if (!eventRow && !eventError) {
-        const byToken = await supabase
-          .from("hospitality_events")
-          .select(eventSelect)
-          .eq("public_token", slug)
-          .eq("is_active", true)
-          .maybeSingle();
-
-        eventRow = byToken.data;
-        eventError = byToken.error;
-      }
-
-      if (eventError || !eventRow) {
-        setMessage(eventError?.message || "This menu link is not active.");
+      if (fetchError) {
+        setMessage(fetchError.message || "Unable to load this menu.");
         setLoading(false);
         return;
       }
 
-      setEvent(eventRow);
-
-      const [artistResp, venueResp, availabilityResp] = await Promise.all([
-        eventRow.artist_id
-          ? supabase.from("artists").select("*").eq("id", eventRow.artist_id).maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-        eventRow.source_venue_id
-          ? supabase.from("venues").select("*").eq("id", eventRow.source_venue_id).maybeSingle()
-          : Promise.resolve({ data: null, error: null }),
-        supabase
-          .from("hospitality_event_menu_items")
-          .select("event_id, menu_item_id, is_available")
-          .eq("event_id", eventRow.id)
-          .eq("is_available", true),
-      ]);
-
-      setArtist(artistResp.data || null);
-      setVenue(venueResp.data || null);
-
-      if (availabilityResp.error) {
-        setMessage(availabilityResp.error.message || "Unable to load menu availability.");
+      if (!data) {
+        setMessage("This menu link is not active or does not exist.");
         setLoading(false);
         return;
       }
 
-      const ids = (availabilityResp.data || [])
-        .map((row) => row.menu_item_id)
+      setEvent(data);
+      setArtist(data.artist || null);
+      setVenue(data.venue || null);
+      setPartyMembers(data.party_members || []);
+      setSubmittedMemberIds(data.submitted_member_ids || []);
+
+      const ids = (data.hospitality_event_menu_items || [])
+        .filter((row) => row?.is_available !== false)
+        .map((row) => row.menu_item_id || row.hospitality_menu_items?.id)
         .filter(Boolean);
 
       if (ids.length === 0) {
@@ -692,13 +683,18 @@ export default function App() {
     loadEvent();
   }, [slug]);
 
-  async function submitOrder(e) {
+  async function handleSubmit(e) {
     e.preventDefault();
 
     if (!event) return;
 
-    if (!form.customerName.trim() || !form.customerPhone.trim()) {
-      setMessage("Name and phone are required.");
+    if (!selectedMember) {
+      setMessage("Select who this order is for.");
+      return;
+    }
+
+    if (submittedMemberIds.includes(selectedMember.id)) {
+      setMessage("That hospitality guest already has an order for this event.");
       return;
     }
 
@@ -719,15 +715,39 @@ export default function App() {
     setSubmitting(true);
     setMessage("Submitting order...");
 
+    const { data: lockRow, error: lockError } = await supabase
+      .from(PARTY_MEMBER_ORDERS_TABLE)
+      .insert({
+        event_id: event.id,
+        party_member_id: selectedMember.id,
+      })
+      .select("id")
+      .single();
+
+    if (lockError) {
+      setSubmitting(false);
+
+      if (isDuplicateSubmissionError(lockError)) {
+        setSubmittedMemberIds((current) =>
+          current.includes(selectedMember.id) ? current : [...current, selectedMember.id]
+        );
+        setMessage("That hospitality guest already has an order for this event.");
+        return;
+      }
+
+      setMessage(lockError.message || "Unable to reserve this guest for ordering.");
+      return;
+    }
+
     const payload = {
       event_slug: event.slug,
       event_title: event.title,
       venue_label: venue?.name || null,
       public_link_token: event.public_token || event.slug,
-      customer_name: form.customerName.trim(),
-      customer_phone: form.customerPhone.trim(),
-      seat_or_pickup_location: form.seatOrPickupLocation.trim() || null,
-      notes: form.notes.trim() || null,
+      customer_name: selectedMember.display_name,
+      customer_phone: selectedMember.phone?.trim() || null,
+      seat_or_pickup_location: selectedPickupLocation || null,
+      notes: notes.trim() || null,
       items_json: itemsJson,
       selection_count: itemsJson.length,
       request_payload: {
@@ -737,24 +757,43 @@ export default function App() {
         menu_source_id: event.menu_source_id,
         selected_labels: labels,
         selection,
+        party_member_id: selectedMember.id,
+        party_member_name: selectedMember.display_name,
+        party_member_role_title: selectedMember.role_title || null,
+        party_member_instrument: selectedMember.instrument || null,
+        pickup_location: selectedPickupLocation || null,
       },
       submission_source: "blacklabelvip-menu",
       status: "submitted",
       pdf_status: "pending",
     };
 
-    const { error } = await supabase.from("hospitality_order_requests").insert(payload);
+    const { data: orderRow, error: orderError } = await supabase
+      .from(ORDER_TABLE)
+      .insert(payload)
+      .select("id")
+      .single();
 
-    setSubmitting(false);
-
-    if (error) {
-      setMessage(error.message || "Order failed.");
+    if (orderError) {
+      await supabase.from(PARTY_MEMBER_ORDERS_TABLE).delete().eq("id", lockRow.id);
+      setSubmitting(false);
+      setMessage(orderError.message || "Order failed.");
       return;
     }
 
-    setMessage("Order submitted.");
+    await supabase
+      .from(PARTY_MEMBER_ORDERS_TABLE)
+      .update({ order_request_id: orderRow?.id || null })
+      .eq("id", lockRow.id);
+
+    setSubmitting(false);
+    setSubmittedMemberIds((current) =>
+      current.includes(selectedMember.id) ? current : [...current, selectedMember.id]
+    );
+    setSelectedMemberId("");
     setSelection({ bySection: {}, buildYourOwn: { base: "", toppings: {} } });
-    setForm({ customerName: "", customerPhone: "", seatOrPickupLocation: "", notes: "" });
+    setNotes("");
+    setMessage("Order submitted. Black Label VIP has received it.");
   }
 
   if (!slug) {
@@ -831,7 +870,7 @@ export default function App() {
               ))}
             </div>
 
-            <form className="order-summary" onSubmit={submitOrder}>
+            <form className="order-summary" onSubmit={handleSubmit}>
               <p className="eyebrow">Selected</p>
               <h2>{selectedCount(selection)} Items</h2>
               <div className="selected-list">
@@ -843,42 +882,71 @@ export default function App() {
               </div>
 
               <label>
-                Name
-                <input
-                  value={form.customerName}
-                  onChange={(e) => setForm((c) => ({ ...c, customerName: e.target.value }))}
-                  placeholder="Your name"
-                />
+                Who Is This Order For?
+                <select
+                  value={selectedMemberId}
+                  onChange={(event_) => {
+                    setSelectedMemberId(event_.target.value);
+                    setMessage("");
+                  }}
+                >
+                  <option value="">Select your name</option>
+                  {partyMembers.map((member) => {
+                    const alreadySubmitted = submittedMemberIds.includes(member.id);
+                    return (
+                      <option key={member.id} value={member.id} disabled={alreadySubmitted}>
+                        {alreadySubmitted
+                          ? `${partyMemberLabel(member)} - already ordered`
+                          : partyMemberLabel(member)}
+                      </option>
+                    );
+                  })}
+                </select>
               </label>
 
-              <label>
-                Phone
-                <input
-                  value={form.customerPhone}
-                  onChange={(e) => setForm((c) => ({ ...c, customerPhone: e.target.value }))}
-                  placeholder="Phone number"
-                />
-              </label>
+              {selectedMember ? (
+                <div className="member-summary">
+                  <div className="member-summary-row">
+                    <span className="member-summary-label">Guest</span>
+                    <strong>{selectedMember.display_name}</strong>
+                  </div>
+                  {selectedMember.instrument || selectedMember.role_title ? (
+                    <div className="member-summary-row">
+                      <span className="member-summary-label">Role</span>
+                      <span>{[selectedMember.instrument, selectedMember.role_title].filter(Boolean).join(" • ")}</span>
+                    </div>
+                  ) : null}
+                  {selectedPickupLocation ? (
+                    <div className="member-summary-row">
+                      <span className="member-summary-label">Pickup</span>
+                      <span>{selectedPickupLocation}</span>
+                    </div>
+                  ) : null}
+                  {selectedMember.phone ? (
+                    <div className="member-summary-row">
+                      <span className="member-summary-label">Phone</span>
+                      <span>{selectedMember.phone}</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
-              <label>
-                Seat / Pickup
-                <input
-                  value={form.seatOrPickupLocation}
-                  onChange={(e) => setForm((c) => ({ ...c, seatOrPickupLocation: e.target.value }))}
-                  placeholder="VIP table, green room, bar, etc."
-                />
-              </label>
+              {partyMembers.length === 0 ? (
+                <p className="helper-text">
+                  No hospitality guests are attached to this artist yet.
+                </p>
+              ) : null}
 
               <label>
                 Notes
                 <textarea
-                  value={form.notes}
-                  onChange={(e) => setForm((c) => ({ ...c, notes: e.target.value }))}
-                  placeholder="Allergies, sauces, delivery notes..."
+                  value={notes}
+                  onChange={(event_) => setNotes(event_.target.value)}
+                  placeholder="Allergies, sauces, special instructions..."
                 />
               </label>
 
-              <button type="submit" disabled={submitting}>
+              <button type="submit" disabled={submitting || !selectedMember || partyMembers.length === 0}>
                 {submitting ? "Submitting..." : "Submit Order"}
               </button>
 
