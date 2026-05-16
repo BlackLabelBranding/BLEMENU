@@ -97,3 +97,63 @@ Natural next upgrades for BLEMENU:
 ## License
 
 Copyright © 2026 Black Label Branding. All rights reserved.
+
+
+## Black Label VIP dynamic menu setup
+
+This repo is now the public menu app for:
+
+```txt
+https://menu.blacklabelvip.app/{slug}
+```
+
+It reads live hospitality event/menu data from the Hub Supabase tables:
+
+- `hospitality_events`
+- `hospitality_menu_sources`
+- `hospitality_menu_items`
+- `hospitality_event_menu_items`
+- `venues`
+- `artists`
+- `hospitality_order_requests`
+
+### Required Vercel environment variables
+
+Set these in the BLEMENU Vercel project:
+
+```txt
+REACT_APP_SUPABASE_URL=https://YOUR-PROJECT.supabase.co
+REACT_APP_SUPABASE_ANON_KEY=YOUR_SUPABASE_ANON_KEY
+```
+
+### Domain routing
+
+`vercel.json` rewrites `/:slug` to the React app, so this works:
+
+```txt
+https://menu.blacklabelvip.app/klincher-afterparty-demo
+```
+
+### Hub link generator
+
+In the Hub, event `public_base_url` should be:
+
+```txt
+https://menu.blacklabelvip.app
+```
+
+The final public link should be:
+
+```txt
+https://menu.blacklabelvip.app/{slug}
+```
+
+### Supabase support SQL
+
+Run:
+
+```txt
+supabase_blemenu_public_support.sql
+```
+
+It updates old Vercel base URLs to the new domain and includes optional RLS policies if public reads/inserts are blocked.
