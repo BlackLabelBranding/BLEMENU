@@ -1,270 +1,645 @@
-import { useEffect, useMemo, useState } from "react";
-import { supabase } from "./lib/supabaseClient";
+import React, { useEffect, useMemo, useState } from "react";
+import { createClient } from "@supabase/supabase-js";
+import "./App.css";
+
+const SUPABASE_URL = process.env.REACT_APP_SUPABASE_URL || import.meta?.env?.VITE_SUPABASE_URL;
+const SUPABASE_ANON_KEY = process.env.REACT_APP_SUPABASE_ANON_KEY || import.meta?.env?.VITE_SUPABASE_ANON_KEY;
+
+const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 const FALLBACK_LOGO =
   "https://xopcttkrmjvwdddawdaa.supabase.co/storage/v1/object/public/Website%20Photos/blacklabelpinklogo.png";
 
-const DEFAULT_ACCENT = "#ff0a8a";
-const ORDER_TABLE = "hospitality_order_requests";
+const SINGLE_CHOICE_SECTIONS = new Set([
+  "appetizers",
+  "appetizer",
+  "entrees",
+  "entree",
+  "meals",
+  "meal",
+  "sides",
+  "side",
+  "dessert",
+  "desserts",
+  "salads / wraps",
+  "salads",
+  "wraps",
+  "pasta",
+]);
 
-function getSlugFromPath() {
-  if (typeof window === "undefined") return "";
-  const parts = window.location.pathname.split("/").filter(Boolean);
-  return parts[0] || "";
+const MEAL_SECTIONS = new Set([
+  "entrees",
+  "entree",
+  "meals",
+  "meal",
+  "salads / wraps",
+  "salads",
+  "wraps",
+  "pasta",
+]);
+
+const BUILD_YOUR_OWN_SECTION = "build your own";
+
+const BUILD_YOUR_OWN_TOPPINGS = new Set([
+  "cheddar cheese",
+  "provolone",
+  "bacon",
+  "mushrooms",
+  "jalapenos",
+  "jalapeños",
+  "banana peppers",
+]);
+
+const BURGER_OR_CHICKEN_LABEL = "Burger or Chicken Sandwich";
+
+function slugFromPath() {
+  const raw = window.location.pathname.replace(/^\/+|\/+$/g, "");
+  if (!raw || raw === "home" || raw === "index") return "";
+  return raw.split("/")[0];
 }
 
-function getArtistLogo(artist) {
-  if (!artist) return FALLBACK_LOGO;
+function normalize(value) {
+  return String(value || "").trim().toLowerCase();
+}
 
+function titleCaseExperience(value) {
+  return String(value || "hospitality")
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (m) => m.toUpperCase());
+}
+
+function itemTitle(item) {
+  return item?.title || item?.item_name || item?.name || "Untitled Item";
+}
+
+function itemSection(item) {
+  return item?.section || item?.section_name || "Menu";
+}
+
+function itemDescription(item) {
+  return item?.description || item?.details || "";
+}
+
+function itemSort(item) {
+  return Number(item?.sort_order ?? item?.display_order ?? 9999);
+}
+
+function isBuildYourOwnSection(section) {
+  return normalize(section) === BUILD_YOUR_OWN_SECTION;
+}
+
+function isBuildYourOwnTopping(item) {
+  return BUILD_YOUR_OWN_TOPPINGS.has(normalize(itemTitle(item))) || item?.is_addon === true || item?.item_type === "addon";
+}
+
+function isBuildYourOwnBase(item) {
+  const title = normalize(itemTitle(item));
+  return title.includes("burger") || title.includes("chicken sandwich") || item?.item_type === "meal";
+}
+
+function getArtistLogo(artist, event) {
   return (
-    artist.logo_url ||
-    artist.profile_photo ||
-    artist.image_url ||
-    artist.photo_url ||
-    artist.avatar_url ||
-    artist.press_photo_url ||
-    artist.band_logo_url ||
+    event?.logo_url ||
+    artist?.logo_url ||
+    artist?.profile_photo ||
+    artist?.image_url ||
+    artist?.photo_url ||
+    artist?.avatar_url ||
+    artist?.press_photo_url ||
+    artist?.band_logo_url ||
     FALLBACK_LOGO
   );
 }
 
-function getArtistBackground(artist) {
-  if (!artist) return "";
-
+function getArtistBackground(artist, event) {
   return (
-    artist.background_url ||
-    artist.banner_url ||
-    artist.cover_url ||
-    artist.header_image_url ||
-    artist.hero_image_url ||
-    artist.press_photo_url ||
-    artist.profile_photo ||
+    event?.background_url ||
+    artist?.background_url ||
+    artist?.banner_url ||
+    artist?.cover_url ||
+    artist?.header_image_url ||
+    artist?.hero_image_url ||
+    artist?.press_photo_url ||
+    artist?.profile_photo ||
     ""
   );
 }
 
-function venueLabel(venue) {
-  if (!venue) return "Venue TBD";
-  return [venue.name, venue.city, venue.state].filter(Boolean).join(" • ");
-}
+function groupMenuItems(items) {
+  const grouped = {};
 
-function groupEventItems(rows = []) {
-  const sections = {};
-
-  rows
-    .filter((row) => row?.is_available !== false && row?.hospitality_menu_items?.is_active !== false)
-    .map((row) => row.hospitality_menu_items)
+  items
     .filter(Boolean)
-    .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+    .sort((a, b) => itemSort(a) - itemSort(b))
     .forEach((item) => {
-      const section = item.section || "Menu";
-      if (!sections[section]) sections[section] = [];
-      sections[section].push(item);
+      const section = itemSection(item);
+      if (!grouped[section]) grouped[section] = [];
+      grouped[section].push(item);
     });
 
-  return Object.entries(sections).map(([title, items]) => ({ title, items }));
+  return grouped;
 }
 
-async function fetchEvent(slug) {
-  const selectQuery = `
-    *,
-    hospitality_menu_sources(*),
-    hospitality_event_menu_items(
-      id,
-      is_available,
-      hospitality_menu_items(*)
-    )
-  `;
+function selectedCount(selection) {
+  let count = 0;
 
-  let { data, error } = await supabase
-    .from("hospitality_events")
-    .select(selectQuery)
-    .eq("slug", slug)
-    .eq("is_active", true)
-    .maybeSingle();
+  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
+    if (itemId) count += 1;
+  });
 
-  if (!data && !error) {
-    const response = await supabase
-      .from("hospitality_events")
-      .select(selectQuery)
-      .eq("public_token", slug)
-      .eq("is_active", true)
-      .maybeSingle();
+  if (selection.buildYourOwn?.base) count += 1;
+  count += Object.keys(selection.buildYourOwn?.toppings || {}).length;
 
-    data = response.data;
-    error = response.error;
+  return count;
+}
+
+function selectionLabels(selection, menuItemsById) {
+  const labels = [];
+
+  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
+    const item = menuItemsById[itemId];
+    if (item) labels.push(`${section}: ${itemTitle(item)}`);
+  });
+
+  if (selection.buildYourOwn?.base) {
+    labels.push(`Build Your Own: ${selection.buildYourOwn.base}`);
   }
 
-  if (error || !data) return { data, error };
+  const toppings = Object.keys(selection.buildYourOwn?.toppings || {});
+  if (toppings.length) {
+    labels.push(`Toppings: ${toppings.join(", ")}`);
+  }
 
-  const [venueResp, artistResp] = await Promise.all([
-    data.source_venue_id
-      ? supabase.from("venues").select("*").eq("id", data.source_venue_id).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-    data.artist_id
-      ? supabase.from("artists").select("*").eq("id", data.artist_id).maybeSingle()
-      : Promise.resolve({ data: null, error: null }),
-  ]);
-
-  return {
-    data: {
-      ...data,
-      venue: venueResp.data || null,
-      artist: artistResp.data || null,
-    },
-    error: venueResp.error || artistResp.error || null,
-  };
+  return labels;
 }
 
-function LoadingScreen() {
+function buildItemsJson(selection, menuItemsById) {
+  const rows = [];
+
+  Object.entries(selection.bySection || {}).forEach(([section, itemId]) => {
+    const item = menuItemsById[itemId];
+    if (!item) return;
+
+    rows.push({
+      section_name: section,
+      item_id: item.id,
+      title: itemTitle(item),
+      quantity: 1,
+      type: "single_choice",
+    });
+  });
+
+  if (selection.buildYourOwn?.base) {
+    rows.push({
+      section_name: "Build Your Own",
+      item_id: null,
+      title: selection.buildYourOwn.base,
+      quantity: 1,
+      type: "build_your_own_base",
+      toppings: Object.keys(selection.buildYourOwn?.toppings || {}),
+    });
+  }
+
+  Object.keys(selection.buildYourOwn?.toppings || {}).forEach((topping) => {
+    rows.push({
+      section_name: "Build Your Own Toppings",
+      item_id: null,
+      title: topping,
+      quantity: 1,
+      type: "build_your_own_topping",
+    });
+  });
+
+  return rows;
+}
+
+function SectionLimitNote({ section }) {
+  const norm = normalize(section);
+
+  if (isBuildYourOwnSection(section)) {
+    return (
+      <p className="menu-rule-note">
+        Choose burger or chicken sandwich, then add any toppings.
+      </p>
+    );
+  }
+
+  if (SINGLE_CHOICE_SECTIONS.has(norm)) {
+    return <p className="menu-rule-note">Choose one.</p>;
+  }
+
+  return null;
+}
+
+function MenuItemButton({ item, section, selected, onClick }) {
   return (
-    <div className="page-shell center-screen">
-      <div className="status-card">
-        <p className="eyebrow">Black Label VIP</p>
-        <h1>Loading Menu</h1>
-        <p>Pulling the event menu from the Hub.</p>
+    <button
+      type="button"
+      className={`menu-item-row ${selected ? "selected" : ""}`}
+      onClick={onClick}
+    >
+      <span className="menu-checkbox" aria-hidden="true">
+        {selected ? "✓" : ""}
+      </span>
+      <span className="menu-item-title">{itemTitle(item)}</span>
+      <span className="menu-item-description">{itemDescription(item)}</span>
+    </button>
+  );
+}
+
+function BuildYourOwnSection({ items, selection, setSelection }) {
+  const bases = items.filter(isBuildYourOwnBase);
+  const toppings = items.filter(isBuildYourOwnTopping);
+
+  const baseOptions = bases.length
+    ? bases
+    : [
+        { id: "burger", title: "Burger", description: "Build your own burger." },
+        { id: "chicken-sandwich", title: "Chicken Sandwich", description: "Build your own chicken sandwich." },
+      ];
+
+  const toppingOptions = toppings.length
+    ? toppings
+    : [
+        { id: "cheddar", title: "Cheddar Cheese" },
+        { id: "provolone", title: "Provolone" },
+        { id: "bacon", title: "Bacon" },
+        { id: "mushrooms", title: "Mushrooms" },
+        { id: "jalapenos", title: "Jalapenos" },
+        { id: "banana-peppers", title: "Banana Peppers" },
+      ];
+
+  function selectBase(label) {
+    setSelection((current) => ({
+      ...current,
+      buildYourOwn: {
+        ...(current.buildYourOwn || {}),
+        base: current.buildYourOwn?.base === label ? "" : label,
+        toppings: current.buildYourOwn?.toppings || {},
+      },
+    }));
+  }
+
+  function toggleTopping(label) {
+    setSelection((current) => {
+      const currentBuild = current.buildYourOwn || { base: "", toppings: {} };
+      const toppings = { ...(currentBuild.toppings || {}) };
+
+      if (toppings[label]) {
+        delete toppings[label];
+      } else {
+        toppings[label] = true;
+      }
+
+      return {
+        ...current,
+        buildYourOwn: {
+          ...currentBuild,
+          toppings,
+        },
+      };
+    });
+  }
+
+  return (
+    <div className="menu-section">
+      <div className="menu-section-header">
+        <h2>Build Your Own</h2>
+        <SectionLimitNote section="Build Your Own" />
+      </div>
+
+      <div className="byo-subtitle">Pick one base</div>
+      <div className="byo-grid">
+        {baseOptions.map((option) => {
+          const label = itemTitle(option);
+          return (
+            <button
+              key={option.id || label}
+              type="button"
+              className={`menu-item-row ${selection.buildYourOwn?.base === label ? "selected" : ""}`}
+              onClick={() => selectBase(label)}
+            >
+              <span className="menu-checkbox" aria-hidden="true">
+                {selection.buildYourOwn?.base === label ? "✓" : ""}
+              </span>
+              <span className="menu-item-title">{label}</span>
+              <span className="menu-item-description">{itemDescription(option)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="byo-subtitle">Add toppings</div>
+      <div className="byo-grid">
+        {toppingOptions.map((option) => {
+          const label = itemTitle(option);
+          const checked = !!selection.buildYourOwn?.toppings?.[label];
+          return (
+            <button
+              key={option.id || label}
+              type="button"
+              className={`menu-item-row compact ${checked ? "selected" : ""}`}
+              onClick={() => toggleTopping(label)}
+            >
+              <span className="menu-checkbox" aria-hidden="true">
+                {checked ? "✓" : ""}
+              </span>
+              <span className="menu-item-title">{label}</span>
+              <span className="menu-item-description">{itemDescription(option)}</span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
 }
 
-function MissingSlugScreen() {
+function MenuSection({ section, items, selection, setSelection }) {
+  if (isBuildYourOwnSection(section)) {
+    return (
+      <BuildYourOwnSection
+        items={items}
+        selection={selection}
+        setSelection={setSelection}
+      />
+    );
+  }
+
+  const norm = normalize(section);
+  const isSingle = SINGLE_CHOICE_SECTIONS.has(norm);
+
+  function handlePick(item) {
+    setSelection((current) => {
+      const next = {
+        ...current,
+        bySection: { ...(current.bySection || {}) },
+      };
+
+      if (isSingle) {
+        next.bySection[section] =
+          next.bySection[section] === item.id ? "" : item.id;
+      } else if (next.bySection[section] === item.id) {
+        delete next.bySection[section];
+      } else {
+        next.bySection[section] = item.id;
+      }
+
+      return next;
+    });
+  }
+
   return (
-    <div className="page-shell center-screen">
-      <div className="status-card">
-        <img className="status-logo" src={FALLBACK_LOGO} alt="Black Label VIP" />
-        <p className="eyebrow">Black Label VIP</p>
-        <h1>Menu Link Needed</h1>
-        <p>Use a public menu link like menu.blacklabelvip.app/your-event-slug.</p>
+    <div className="menu-section">
+      <div className="menu-section-header">
+        <h2>{section}</h2>
+        <SectionLimitNote section={section} />
+      </div>
+
+      <div className="menu-items">
+        {items.map((item) => (
+          <MenuItemButton
+            key={item.id}
+            item={item}
+            section={section}
+            selected={selection.bySection?.[section] === item.id}
+            onClick={() => handlePick(item)}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
-function ErrorScreen({ message }) {
+function LandingPage({ events, loading }) {
+  if (loading) {
+    return (
+      <main className="app-shell">
+        <section className="landing-hero">
+          <p className="eyebrow">Black Label VIP</p>
+          <h1>Loading upcoming menus...</h1>
+        </section>
+      </main>
+    );
+  }
+
   return (
-    <div className="page-shell center-screen">
-      <div className="status-card">
-        <img className="status-logo" src={FALLBACK_LOGO} alt="Black Label VIP" />
+    <main className="app-shell">
+      <section className="landing-hero">
         <p className="eyebrow">Black Label VIP</p>
-        <h1>Menu Not Found</h1>
-        <p>{message || "This menu link is not active or does not exist."}</p>
-      </div>
-    </div>
+        <h1>Upcoming Menus</h1>
+        <p>Choose an event to open the VIP menu.</p>
+      </section>
+
+      <section className="event-grid">
+        {events.length === 0 ? (
+          <div className="empty-card">No public menus are available yet.</div>
+        ) : (
+          events.map((event) => (
+            <a key={event.id} href={`/${event.slug || event.public_token}`} className="event-card">
+              <p className="eyebrow">{titleCaseExperience(event.experience_type)}</p>
+              <h2>{event.title}</h2>
+              <p>{event.band_name || "Black Label VIP"}</p>
+              <span>Open Menu</span>
+            </a>
+          ))
+        )}
+      </section>
+    </main>
   );
 }
 
-function App() {
-  const slug = getSlugFromPath();
+export default function App() {
+  const slug = slugFromPath();
 
-  const [eventConfig, setEventConfig] = useState(null);
-  const [loading, setLoading] = useState(Boolean(slug));
-  const [error, setError] = useState("");
-
-  const [selectedBySection, setSelectedBySection] = useState({});
+  const [event, setEvent] = useState(null);
+  const [artist, setArtist] = useState(null);
+  const [venue, setVenue] = useState(null);
+  const [menuItems, setMenuItems] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [message, setMessage] = useState("");
+  const [selection, setSelection] = useState({
+    bySection: {},
+    buildYourOwn: { base: "", toppings: {} },
+  });
   const [form, setForm] = useState({
     customerName: "",
     customerPhone: "",
     seatOrPickupLocation: "",
     notes: "",
   });
-  const [status, setStatus] = useState("");
   const [submitting, setSubmitting] = useState(false);
+
+  const groupedMenu = useMemo(() => groupMenuItems(menuItems), [menuItems]);
+
+  const menuItemsById = useMemo(() => {
+    const map = {};
+    menuItems.forEach((item) => {
+      map[item.id] = item;
+    });
+    return map;
+  }, [menuItems]);
+
+  const labels = useMemo(
+    () => selectionLabels(selection, menuItemsById),
+    [selection, menuItemsById]
+  );
+
+  const logoUrl = useMemo(() => getArtistLogo(artist, event), [artist, event]);
+  const backgroundUrl = useMemo(
+    () => getArtistBackground(artist, event),
+    [artist, event]
+  );
+
+  useEffect(() => {
+    async function loadLanding() {
+      if (slug) return;
+
+      setLoading(true);
+
+      const { data, error } = await supabase
+        .from("hospitality_events")
+        .select("*")
+        .eq("is_active", true)
+        .eq("is_public", true)
+        .gte("event_date", new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString().slice(0, 10))
+        .order("is_featured", { ascending: false })
+        .order("event_date", { ascending: true });
+
+      if (error) {
+        setMessage(error.message || "Unable to load menus.");
+      }
+
+      setEvents(data || []);
+      setLoading(false);
+    }
+
+    loadLanding();
+  }, [slug]);
 
   useEffect(() => {
     async function loadEvent() {
       if (!slug) return;
 
       setLoading(true);
-      setError("");
+      setMessage("");
 
-      const { data, error: fetchError } = await fetchEvent(slug);
+      const eventSelect = "*";
 
+      let { data: eventRow, error: eventError } = await supabase
+        .from("hospitality_events")
+        .select(eventSelect)
+        .eq("slug", slug)
+        .eq("is_active", true)
+        .maybeSingle();
+
+      if (!eventRow && !eventError) {
+        const byToken = await supabase
+          .from("hospitality_events")
+          .select(eventSelect)
+          .eq("public_token", slug)
+          .eq("is_active", true)
+          .maybeSingle();
+
+        eventRow = byToken.data;
+        eventError = byToken.error;
+      }
+
+      if (eventError || !eventRow) {
+        setMessage(eventError?.message || "This menu link is not active.");
+        setLoading(false);
+        return;
+      }
+
+      setEvent(eventRow);
+
+      const [artistResp, venueResp, availabilityResp] = await Promise.all([
+        eventRow.artist_id
+          ? supabase.from("artists").select("*").eq("id", eventRow.artist_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        eventRow.source_venue_id
+          ? supabase.from("venues").select("*").eq("id", eventRow.source_venue_id).maybeSingle()
+          : Promise.resolve({ data: null, error: null }),
+        supabase
+          .from("hospitality_event_menu_items")
+          .select("event_id, menu_item_id, is_available")
+          .eq("event_id", eventRow.id)
+          .eq("is_available", true),
+      ]);
+
+      setArtist(artistResp.data || null);
+      setVenue(venueResp.data || null);
+
+      if (availabilityResp.error) {
+        setMessage(availabilityResp.error.message || "Unable to load menu availability.");
+        setLoading(false);
+        return;
+      }
+
+      const ids = (availabilityResp.data || [])
+        .map((row) => row.menu_item_id)
+        .filter(Boolean);
+
+      if (ids.length === 0) {
+        setMenuItems([]);
+        setLoading(false);
+        return;
+      }
+
+      const { data: itemRows, error: itemError } = await supabase
+        .from("hospitality_menu_items")
+        .select("*")
+        .in("id", ids);
+
+      if (itemError) {
+        setMessage(itemError.message || "Unable to load menu items.");
+        setLoading(false);
+        return;
+      }
+
+      setMenuItems((itemRows || []).filter((item) => item.is_active !== false));
       setLoading(false);
-
-      if (fetchError) {
-        setError(fetchError.message || "Unable to load this menu.");
-        return;
-      }
-
-      if (!data) {
-        setError("This menu link is not active or does not exist.");
-        return;
-      }
-
-      setEventConfig(data);
     }
 
     loadEvent();
   }, [slug]);
 
-  const sections = useMemo(
-    () => groupEventItems(eventConfig?.hospitality_event_menu_items || []),
-    [eventConfig]
-  );
+  async function submitOrder(e) {
+    e.preventDefault();
 
-  const artist = eventConfig?.artist || null;
-  const venue = eventConfig?.venue || null;
-  const menuSource = eventConfig?.hospitality_menu_sources || null;
-  const accent = eventConfig?.accent_color || DEFAULT_ACCENT;
-  const logoUrl = eventConfig?.logo_url || getArtistLogo(artist);
-  const backgroundUrl = eventConfig?.background_url || getArtistBackground(artist);
-
-  const selectedLabels = useMemo(() => {
-    return Object.entries(selectedBySection).map(([sectionTitle, itemId]) => {
-      const section = sections.find((entry) => entry.title === sectionTitle);
-      const item = section?.items.find((entry) => entry.id === itemId);
-      return item ? `${sectionTitle}: ${item.title}` : `${sectionTitle}: ${itemId}`;
-    });
-  }, [sections, selectedBySection]);
-
-  function toggleItem(sectionTitle, itemId) {
-    setSelectedBySection((current) => {
-      if (current[sectionTitle] === itemId) {
-        const next = { ...current };
-        delete next[sectionTitle];
-        return next;
-      }
-
-      return {
-        ...current,
-        [sectionTitle]: itemId,
-      };
-    });
-
-    setStatus("");
-  }
-
-  async function handleSubmit(event) {
-    event.preventDefault();
+    if (!event) return;
 
     if (!form.customerName.trim() || !form.customerPhone.trim()) {
-      setStatus("Name and phone are required.");
+      setMessage("Name and phone are required.");
       return;
     }
 
-    if (!selectedLabels.length) {
-      setStatus("Pick at least one item before you submit.");
+    const itemsJson = buildItemsJson(selection, menuItemsById);
+
+    if (itemsJson.length === 0) {
+      setMessage("Choose your items before submitting.");
       return;
     }
 
-    const itemsJson = Object.entries(selectedBySection).map(([sectionTitle, itemId]) => {
-      const section = sections.find((entry) => entry.title === sectionTitle);
-      const item = section?.items.find((entry) => entry.id === itemId);
+    const mealSelected =
+      Object.entries(selection.bySection || {}).some(([section, itemId]) => {
+        if (!itemId) return false;
+        return MEAL_SECTIONS.has(normalize(section));
+      }) || !!selection.buildYourOwn?.base;
 
-      return {
-        section_name: sectionTitle,
-        item_id: itemId,
-        title: item?.title || itemId,
-        quantity: 1,
-      };
-    });
+    if (!mealSelected) {
+      setMessage("Choose one meal before submitting.");
+      return;
+    }
+
+    setSubmitting(true);
+    setMessage("Submitting order...");
 
     const payload = {
-      event_slug: eventConfig.slug,
-      event_title: eventConfig.title,
+      event_slug: event.slug,
+      event_title: event.title,
       venue_label: venue?.name || null,
-      public_link_token: eventConfig.public_token || eventConfig.slug,
+      public_link_token: event.public_token || event.slug,
       customer_name: form.customerName.trim(),
       customer_phone: form.customerPhone.trim(),
       seat_or_pickup_location: form.seatOrPickupLocation.trim() || null,
@@ -272,191 +647,162 @@ function App() {
       items_json: itemsJson,
       selection_count: itemsJson.length,
       request_payload: {
-        event_id: eventConfig.id,
-        artist_id: eventConfig.artist_id,
-        source_venue_id: eventConfig.source_venue_id,
-        menu_source_id: eventConfig.menu_source_id,
-        experience_type: eventConfig.experience_type,
-        selected_labels: selectedLabels,
-        form: {
-          customer_name: form.customerName.trim(),
-          customer_phone: form.customerPhone.trim(),
-          seat_or_pickup_location: form.seatOrPickupLocation.trim() || null,
-          notes: form.notes.trim() || null,
-        },
+        event_id: event.id,
+        artist_id: event.artist_id,
+        source_venue_id: event.source_venue_id,
+        menu_source_id: event.menu_source_id,
+        selected_labels: labels,
+        selection,
       },
-      submission_source: "menu.blacklabelvip.app",
+      submission_source: "blacklabelvip-menu",
       status: "submitted",
       pdf_status: "pending",
     };
 
-    setSubmitting(true);
-    setStatus("Submitting your order...");
-
-    const { error: submitError } = await supabase.from(ORDER_TABLE).insert(payload);
+    const { error } = await supabase.from("hospitality_order_requests").insert(payload);
 
     setSubmitting(false);
 
-    if (submitError) {
-      setStatus(submitError.message || "Order submission failed.");
+    if (error) {
+      setMessage(error.message || "Order failed.");
       return;
     }
 
-    setSelectedBySection({});
-    setForm({
-      customerName: "",
-      customerPhone: "",
-      seatOrPickupLocation: "",
-      notes: "",
-    });
-    setStatus("Order submitted. Black Label VIP has received it.");
+    setMessage("Order submitted.");
+    setSelection({ bySection: {}, buildYourOwn: { base: "", toppings: {} } });
+    setForm({ customerName: "", customerPhone: "", seatOrPickupLocation: "", notes: "" });
   }
 
-  if (!slug) return <MissingSlugScreen />;
-  if (loading) return <LoadingScreen />;
-  if (error || !eventConfig) return <ErrorScreen message={error} />;
+  if (!slug) {
+    return <LandingPage events={events} loading={loading} />;
+  }
+
+  if (loading) {
+    return (
+      <main className="app-shell">
+        <section className="landing-hero">
+          <p className="eyebrow">Black Label VIP</p>
+          <h1>Loading Menu...</h1>
+        </section>
+      </main>
+    );
+  }
+
+  if (message && !event) {
+    return (
+      <main className="app-shell">
+        <section className="landing-hero">
+          <p className="eyebrow">Black Label VIP</p>
+          <h1>Menu unavailable</h1>
+          <p>{message}</p>
+        </section>
+      </main>
+    );
+  }
 
   return (
-    <div className="page-shell" style={{ "--accent": accent }}>
-      <header
-        className="hero"
-        id="top"
+    <main className="app-shell">
+      <section
+        className="event-hero"
         style={{
           backgroundImage: backgroundUrl
-            ? `linear-gradient(112deg, rgba(5,5,5,.96), rgba(5,5,5,.72), rgba(0,0,0,.66)), url(${backgroundUrl})`
-            : undefined,
+            ? `linear-gradient(90deg, rgba(0,0,0,.86), rgba(0,0,0,.55)), url(${backgroundUrl})`
+            : "linear-gradient(90deg, rgba(0,0,0,.9), rgba(0,0,0,.55))",
         }}
       >
-        <div className="hero-backdrop" />
-        <nav className="site-nav">
-          <div className="nav-spacer" aria-hidden="true" />
-          <a className="nav-link" href="#menu">
-            Order Now
-          </a>
-        </nav>
-
-        <div className="hero-copy">
-          <img className="hero-logo" src={logoUrl} alt={eventConfig.band_name || eventConfig.title} />
-          <p className="eyebrow">{String(eventConfig.experience_type || "VIP Menu").replaceAll("_", " ")}</p>
-          <h1>{eventConfig.title}</h1>
-          <p className="hero-text">
-            {artist?.name || eventConfig.band_name || "Black Label VIP"} • {venueLabel(venue)}
+        <div className="event-hero-inner">
+          <img src={logoUrl} alt={event?.band_name || event?.title} className="event-logo" />
+          <p className="eyebrow">{titleCaseExperience(event?.experience_type)}</p>
+          <h1>{event?.title}</h1>
+          <p className="event-meta">
+            {[event?.band_name, venue?.name, venue?.city, venue?.state].filter(Boolean).join(" • ")}
           </p>
-          <a className="hero-cta" href="#menu">
-            Build Your Order
-          </a>
+          <a href="#order" className="primary-action">Build Your Order</a>
         </div>
-      </header>
+      </section>
 
-      <main className="order-page" id="menu">
-        <section className="menu-intro">
-          <p className="eyebrow">{menuSource?.name || "Menu"}</p>
+      <section id="order" className="order-layout">
+        <div className="order-header">
+          <p className="eyebrow">{venue?.name || "Black Label VIP"}</p>
           <h2>Check what you want.</h2>
-          <p>
-            Choose your items and submit your order directly to Black Label VIP.
-          </p>
-        </section>
+          <p>Choose your items and submit your order directly to Black Label VIP.</p>
+        </div>
 
-        {sections.length === 0 ? (
-          <section className="empty-menu">
+        {menuItems.length === 0 ? (
+          <div className="empty-card">
             <h2>No menu items attached yet.</h2>
             <p>This event is active, but the Hub has not attached any menu items to it.</p>
-          </section>
+          </div>
         ) : (
-          <form className="order-layout" onSubmit={handleSubmit}>
+          <div className="menu-and-summary">
             <div className="menu-grid">
-              {sections.map((section) => (
-                <section className="menu-section" key={section.title}>
-                  <h3>{section.title}</h3>
-                  <div className="check-list">
-                    {section.items.map((item) => {
-                      const checked = selectedBySection[section.title] === item.id;
-
-                      return (
-                        <label className={`menu-option${checked ? " is-checked" : ""}`} key={item.id}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleItem(section.title, item.id)}
-                          />
-                          <span className="checkmark" aria-hidden="true" />
-                          <span className="option-text">{item.title}</span>
-                          {item.description ? (
-                            <span className="option-description">{item.description}</span>
-                          ) : null}
-                        </label>
-                      );
-                    })}
-                  </div>
-                </section>
+              {Object.entries(groupedMenu).map(([section, items]) => (
+                <MenuSection
+                  key={section}
+                  section={section}
+                  items={items}
+                  selection={selection}
+                  setSelection={setSelection}
+                />
               ))}
             </div>
 
-            <aside className="submit-rail">
+            <form className="order-summary" onSubmit={submitOrder}>
               <p className="eyebrow">Selected</p>
-              <h3>{selectedLabels.length} item{selectedLabels.length === 1 ? "" : "s"}</h3>
-              <p className="selected-items">
-                {selectedLabels.length ? selectedLabels.join(", ") : "No items selected yet."}
-              </p>
-
-              <div className="customer-fields">
-                <label>
-                  <span>Name</span>
-                  <input
-                    value={form.customerName}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, customerName: event.target.value }))
-                    }
-                    placeholder="Your name"
-                  />
-                </label>
-                <label>
-                  <span>Phone</span>
-                  <input
-                    value={form.customerPhone}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, customerPhone: event.target.value }))
-                    }
-                    placeholder="Phone number"
-                  />
-                </label>
-                <label>
-                  <span>Seat / Pickup</span>
-                  <input
-                    value={form.seatOrPickupLocation}
-                    onChange={(event) =>
-                      setForm((current) => ({
-                        ...current,
-                        seatOrPickupLocation: event.target.value,
-                      }))
-                    }
-                    placeholder="VIP table, green room, bar, etc."
-                  />
-                </label>
-                <label>
-                  <span>Notes</span>
-                  <textarea
-                    value={form.notes}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, notes: event.target.value }))
-                    }
-                    placeholder="Allergies, sauces, delivery notes..."
-                  />
-                </label>
+              <h2>{selectedCount(selection)} Items</h2>
+              <div className="selected-list">
+                {labels.length === 0 ? (
+                  <p>No items selected yet.</p>
+                ) : (
+                  labels.map((label) => <span key={label}>{label}</span>)
+                )}
               </div>
 
-              <button className="submit-button" type="submit" disabled={submitting}>
+              <label>
+                Name
+                <input
+                  value={form.customerName}
+                  onChange={(e) => setForm((c) => ({ ...c, customerName: e.target.value }))}
+                  placeholder="Your name"
+                />
+              </label>
+
+              <label>
+                Phone
+                <input
+                  value={form.customerPhone}
+                  onChange={(e) => setForm((c) => ({ ...c, customerPhone: e.target.value }))}
+                  placeholder="Phone number"
+                />
+              </label>
+
+              <label>
+                Seat / Pickup
+                <input
+                  value={form.seatOrPickupLocation}
+                  onChange={(e) => setForm((c) => ({ ...c, seatOrPickupLocation: e.target.value }))}
+                  placeholder="VIP table, green room, bar, etc."
+                />
+              </label>
+
+              <label>
+                Notes
+                <textarea
+                  value={form.notes}
+                  onChange={(e) => setForm((c) => ({ ...c, notes: e.target.value }))}
+                  placeholder="Allergies, sauces, delivery notes..."
+                />
+              </label>
+
+              <button type="submit" disabled={submitting}>
                 {submitting ? "Submitting..." : "Submit Order"}
               </button>
-              <p className="form-status" role="status" aria-live="polite">
-                {status}
-              </p>
-            </aside>
-          </form>
+
+              {message ? <p className="form-message">{message}</p> : null}
+            </form>
+          </div>
         )}
-      </main>
-    </div>
+      </section>
+    </main>
   );
 }
-
-export default App;
