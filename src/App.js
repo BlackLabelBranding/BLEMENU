@@ -50,8 +50,6 @@ const BUILD_YOUR_OWN_TOPPINGS = new Set([
   "banana peppers",
 ]);
 
-const BURGER_OR_CHICKEN_LABEL = "Burger or Chicken Sandwich";
-
 function slugFromPath() {
   const raw = window.location.pathname.replace(/^\/+|\/+$/g, "");
   if (!raw || raw === "home" || raw === "index") return "";
