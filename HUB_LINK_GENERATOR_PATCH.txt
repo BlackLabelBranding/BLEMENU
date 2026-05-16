@@ -1,0 +1,34 @@
+// HUB PATCH: src/pages/Entertainment/EntertainmentMenuAdmin.jsx
+
+// 1) Default new events to the new public domain.
+const emptyEvent = {
+  title: "",
+  artist_id: "",
+  band_name: "",
+  event_date: "",
+  source_venue_id: "",
+  menu_source_id: "",
+  experience_type: "afterparty",
+  slug: "",
+  public_token: "",
+  public_base_url: "https://menu.blacklabelvip.app",
+  logo_url: "",
+  background_url: "",
+  accent_color: ACCENT,
+};
+
+// 2) Change buildPublicLink so it does NOT insert /hospitality.
+function buildPublicLink(event) {
+  if (!event?.slug && !event?.public_token) return "";
+  const token = event.slug || event.public_token;
+  const configuredBase = String(event.public_base_url || "https://menu.blacklabelvip.app").replace(/\/+$/, "");
+
+  return `${configuredBase}/${token}`;
+}
+
+// 3) Optional SQL to update existing events:
+update hospitality_events
+set public_base_url = 'https://menu.blacklabelvip.app'
+where public_base_url is null
+   or public_base_url = ''
+   or public_base_url like '%vercel.app%';
