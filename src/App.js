@@ -189,21 +189,6 @@ function sectionSelectionKey(section, item) {
   return item?.menu_source_id ? `${item.menu_source_id}::${section}` : section;
 }
 
-function groupMenuItems(items) {
-  const grouped = {};
-
-  items
-    .filter(Boolean)
-    .sort((a, b) => itemSort(a) - itemSort(b))
-    .forEach((item) => {
-      const section = itemSection(item);
-      if (!grouped[section]) grouped[section] = [];
-      grouped[section].push(item);
-    });
-
-  return grouped;
-}
-
 function groupMenuItemsBySource(items, menuSourcesById) {
   const grouped = new Map();
 
@@ -783,6 +768,33 @@ export default function App() {
     }),
     [accentColor, accentDark]
   );
+
+  useEffect(() => {
+    if (!slug) {
+      document.title = "Black Label VIP Menu";
+      const descriptionTag = document.querySelector('meta[name="description"]');
+      if (descriptionTag) {
+        descriptionTag.setAttribute("content", "Black Label VIP hospitality menus and order requests.");
+      }
+      return;
+    }
+
+    if (event?.title) {
+      const bandLabel = event?.band_name || artist?.name || "Black Label VIP";
+      document.title = `${event.title} | ${bandLabel}`;
+
+      const descriptionTag = document.querySelector('meta[name="description"]');
+      if (descriptionTag) {
+        descriptionTag.setAttribute(
+          "content",
+          `Order hospitality for ${event.title}${venue?.name ? ` at ${venue.name}` : ""}.`
+        );
+      }
+      return;
+    }
+
+    document.title = "Black Label VIP Menu";
+  }, [slug, event, artist, venue]);
 
   useEffect(() => {
     async function loadLanding() {
