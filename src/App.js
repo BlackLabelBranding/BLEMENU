@@ -184,6 +184,11 @@ function getPickupLocation(member, event, venue) {
   );
 }
 
+function sectionSelectionKey(section, item) {
+  if (isMealSection(section)) return "__meal__";
+  return item?.menu_source_id ? `${item.menu_source_id}::${section}` : section;
+}
+
 function groupMenuItems(items) {
   const grouped = {};
 
@@ -199,6 +204,33 @@ function groupMenuItems(items) {
   return grouped;
 }
 
+function groupMenuItemsBySource(items, menuSourcesById) {
+  const grouped = new Map();
+
+  items
+    .filter(Boolean)
+    .sort((a, b) => itemSort(a) - itemSort(b))
+    .forEach((item) => {
+      const sourceId = item.menu_source_id || "__unknown__";
+      if (!grouped.has(sourceId)) {
+        const source = menuSourcesById[sourceId] || null;
+        grouped.set(sourceId, {
+          sourceId,
+          sourceName: source?.name || source?.partner_name || "Menu",
+          sourcePartnerName: source?.partner_name || "",
+          sections: {},
+        });
+      }
+
+      const sourceGroup = grouped.get(sourceId);
+      const section = itemSection(item);
+      if (!sourceGroup.sections[section]) sourceGroup.sections[section] = [];
+      sourceGroup.sections[section].push(item);
+    });
+
+  return Array.from(grouped.values()).sort((a, b) => a.sourceName.localeCompare(b.sourceName));
+}
+
 function selectedItemIds(value) {
   if (Array.isArray(value)) return value.filter(Boolean);
   if (value && typeof value === "object") {
@@ -209,21 +241,31 @@ function selectedItemIds(value) {
   return value ? [value] : [];
 }
 
-function selectionEntries(selection, menuItemsById) {
+function findMenuItemByTitle(menuItemsById, title, sectionName = "") {
+  const normalizedTitle = normalize(title);
+  const normalizedSection = normalize(sectionName);
+
+  return Object.values(menuItemsById).find((item) => {
+    return normalize(itemTitle(item)) === normalizedTitle &&
+      (!normalizedSection || normalize(itemSection(item)) === normalizedSection);
+  }) || null;
+}
+
+function selectionEntries(selection, menuItemsById, menuSourcesById) {
   const entries = [];
 
-  Object.entries(selection?.bySection || {}).forEach(([sectionKey, rawValue]) => {
+  Object.values(selection?.bySection || {}).forEach((rawValue) => {
     selectedItemIds(rawValue).forEach((itemId) => {
       const item = menuItemsById[itemId];
       if (!item) return;
+      const source = menuSourcesById[item.menu_source_id] || null;
 
       entries.push({
-        sectionName:
-          sectionKey === "__meal__"
-            ? itemSection(item)
-            : sectionKey,
+        sectionName: itemSection(item),
         itemId,
         title: itemTitle(item),
+        menuSourceId: item.menu_source_id || null,
+        menuSourceName: source?.name || source?.partner_name || null,
       });
     });
   });
@@ -231,39 +273,51 @@ function selectionEntries(selection, menuItemsById) {
   const buildYourOwn = selection?.buildYourOwn || {};
 
   if (buildYourOwn.base) {
+    const item = findMenuItemByTitle(menuItemsById, buildYourOwn.base, "Build Your Own");
+    const source = item?.menu_source_id ? menuSourcesById[item.menu_source_id] || null : null;
+
     entries.push({
       sectionName: "Build Your Own",
-      itemId: buildYourOwn.base,
+      itemId: item?.id || buildYourOwn.base,
       title: buildYourOwn.base,
+      menuSourceId: item?.menu_source_id || null,
+      menuSourceName: source?.name || source?.partner_name || null,
     });
   }
 
   Object.keys(buildYourOwn.toppings || {}).forEach((topping) => {
     if (!buildYourOwn.toppings?.[topping]) return;
+    const item = findMenuItemByTitle(menuItemsById, topping, "Build Your Own");
+    const source = item?.menu_source_id ? menuSourcesById[item.menu_source_id] || null : null;
 
     entries.push({
       sectionName: "Build Your Own",
-      itemId: topping,
+      itemId: item?.id || topping,
       title: topping,
+      menuSourceId: item?.menu_source_id || null,
+      menuSourceName: source?.name || source?.partner_name || null,
     });
   });
 
   return entries;
 }
 
-function selectionLabels(selection, menuItemsById) {
-  return selectionEntries(selection, menuItemsById).map(
-    ({ sectionName, title }) => `${sectionName}: ${title}`
+function selectionLabels(selection, menuItemsById, menuSourcesById) {
+  return selectionEntries(selection, menuItemsById, menuSourcesById).map(
+    ({ sectionName, title, menuSourceName }) =>
+      `${menuSourceName ? `${menuSourceName} • ` : ""}${sectionName}: ${title}`
   );
 }
 
-function buildItemsJson(selection, menuItemsById) {
-  return selectionEntries(selection, menuItemsById).map(
-    ({ sectionName, itemId, title }) => ({
+function buildItemsJson(selection, menuItemsById, menuSourcesById) {
+  return selectionEntries(selection, menuItemsById, menuSourcesById).map(
+    ({ sectionName, itemId, title, menuSourceId, menuSourceName }) => ({
       section_name: sectionName,
       item_id: itemId,
       title,
       quantity: 1,
+      menu_source_id: menuSourceId,
+      menu_source_name: menuSourceName,
     })
   );
 }
@@ -293,6 +347,7 @@ async function fetchEvent(slug) {
   const selectQuery = `
     *,
     hospitality_menu_sources(*),
+    hospitality_event_menu_sources(*),
     hospitality_event_menu_items(
       id,
       is_available,
@@ -525,7 +580,7 @@ function MenuSection({ section, items, selection, setSelection }) {
 
   const norm = normalize(section);
   const isSingle = SINGLE_CHOICE_SECTIONS.has(norm);
-  const selectionKey = isMealSection(section) ? "__meal__" : section;
+  const selectionKey = sectionSelectionKey(section, items[0]);
 
   function handlePick(item) {
     setSelection((current) => {
@@ -543,12 +598,12 @@ function MenuSection({ section, items, selection, setSelection }) {
         next.buildYourOwn.base = "";
         next.buildYourOwn.toppings = {};
       } else if (isSingle) {
-        next.bySection[section] =
-          next.bySection[section] === item.id ? "" : item.id;
-      } else if (next.bySection[section] === item.id) {
-        delete next.bySection[section];
+        next.bySection[selectionKey] =
+          next.bySection[selectionKey] === item.id ? "" : item.id;
+      } else if (next.bySection[selectionKey] === item.id) {
+        delete next.bySection[selectionKey];
       } else {
-        next.bySection[section] = item.id;
+        next.bySection[selectionKey] = item.id;
       }
 
       return next;
@@ -634,7 +689,55 @@ export default function App() {
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const groupedMenu = useMemo(() => groupMenuItems(menuItems), [menuItems]);
+  const eventMenuSources = useMemo(() => {
+    if (!event) return [];
+
+    const sources = [];
+    const seen = new Set();
+
+    (event.hospitality_event_menu_sources || [])
+      .filter((row) => row?.is_active !== false)
+      .sort((a, b) => Number(a?.sort_order ?? 9999) - Number(b?.sort_order ?? 9999))
+      .forEach((row) => {
+        const sourceId = row?.menu_source_id;
+        if (!sourceId || seen.has(sourceId)) return;
+        seen.add(sourceId);
+        sources.push({
+          id: sourceId,
+          name:
+            row?.hospitality_menu_sources?.name ||
+            (event.menu_source_id === sourceId ? event.hospitality_menu_sources?.name : null) ||
+            "Menu",
+          partner_name:
+            row?.hospitality_menu_sources?.partner_name ||
+            (event.menu_source_id === sourceId ? event.hospitality_menu_sources?.partner_name : null) ||
+            "",
+        });
+      });
+
+    if (event.menu_source_id && !seen.has(event.menu_source_id)) {
+      sources.unshift({
+        id: event.menu_source_id,
+        name: event.hospitality_menu_sources?.name || "Menu",
+        partner_name: event.hospitality_menu_sources?.partner_name || "",
+      });
+    }
+
+    return sources;
+  }, [event]);
+
+  const menuSourcesById = useMemo(() => {
+    const map = {};
+    eventMenuSources.forEach((source) => {
+      map[source.id] = source;
+    });
+    return map;
+  }, [eventMenuSources]);
+
+  const groupedMenus = useMemo(
+    () => groupMenuItemsBySource(menuItems, menuSourcesById),
+    [menuItems, menuSourcesById]
+  );
 
   const menuItemsById = useMemo(() => {
     const map = {};
@@ -655,8 +758,8 @@ export default function App() {
   );
 
   const labels = useMemo(
-    () => selectionLabels(selection, menuItemsById),
-    [selection, menuItemsById]
+    () => selectionLabels(selection, menuItemsById, menuSourcesById),
+    [selection, menuItemsById, menuSourcesById]
   );
 
   const logoUrl = useMemo(() => getArtistLogo(artist, event), [artist, event]);
@@ -778,7 +881,7 @@ export default function App() {
       return;
     }
 
-    const itemsJson = buildItemsJson(selection, menuItemsById);
+    const itemsJson = buildItemsJson(selection, menuItemsById, menuSourcesById);
 
     if (itemsJson.length === 0) {
       setMessage("Choose your items before submitting.");
@@ -835,6 +938,8 @@ export default function App() {
         artist_id: event.artist_id,
         source_venue_id: event.source_venue_id,
         menu_source_id: event.menu_source_id,
+        menu_source_ids: eventMenuSources.map((source) => source.id),
+        menu_sources: eventMenuSources,
         selected_labels: labels,
         selection,
         party_member_id: selectedMember.id,
@@ -932,14 +1037,29 @@ export default function App() {
         ) : (
           <div className="menu-and-summary">
             <div className="menu-grid">
-              {Object.entries(groupedMenu).map(([section, items]) => (
-                <MenuSection
-                  key={section}
-                  section={section}
-                  items={items}
-                  selection={selection}
-                  setSelection={setSelection}
-                />
+              {groupedMenus.map((menuGroup) => (
+                <div key={menuGroup.sourceId}>
+                  {groupedMenus.length > 1 ? (
+                    <div className="menu-section">
+                      <div className="menu-section-header">
+                        <h2>{menuGroup.sourceName}</h2>
+                        {menuGroup.sourcePartnerName ? (
+                          <p className="menu-rule-note">{menuGroup.sourcePartnerName}</p>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {Object.entries(menuGroup.sections).map(([section, items]) => (
+                    <MenuSection
+                      key={`${menuGroup.sourceId}-${section}`}
+                      section={section}
+                      items={items}
+                      selection={selection}
+                      setSelection={setSelection}
+                    />
+                  ))}
+                </div>
               ))}
             </div>
 
